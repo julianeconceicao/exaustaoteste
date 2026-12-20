@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teste de Roteador (navegador)</title>
+<style>
+:root{--bg:#f7fafc;--fg:#1a202c;--c:#fff;--bd:#cbd5e0;--p:#2b6cb0}
+@media(prefers-color-scheme:dark){:root{--bg:#171923;--fg:#e2e8f0;--c:#1f2330;--bd:#3a4157;--p:#63b3ed}}
+body{margin:0;font:14px Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:980px;margin:auto;padding:14px}
+.c{background:var(--c);border:1px solid var(--bd);border-radius:10px;padding:12px;margin:10px 0}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+label{font-size:12px;display:block}
+input{width:100%;box-sizing:border-box;padding:6px;border:1px solid var(--bd);border-radius:6px;background:var(--c);color:var(--fg)}
+#serial{font-size:20px;font-weight:700}
+button{padding:10px 18px;border:0;border-radius:8px;background:var(--p);color:#fff;font-size:15px;cursor:pointer}
+button:disabled{opacity:.5}.s{background:#718096}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--bd);padding:5px 8px;text-align:left;vertical-align:top;font-size:13px}
+.b{color:#fff;padding:1px 8px;border-radius:9px;font-size:11px;font-weight:700}
+.h{font-size:12px;opacity:.75}summary{cursor:pointer;font-weight:600}a{color:var(--p)}
+</style></head><body><main>
+<h1 style="margin:6px 0">Teste de Roteador / ONU — versão navegador</h1>
+<div class="c"><label>Nº DE SÉRIE DO EQUIPAMENTO (obrigatório)<input id="serial" autocomplete="off"></label>
+<div class="g" style="margin-top:8px"><label>Modelo<input id="model" placeholder="ZTE H3-2S"></label>
+<label>IP do roteador/ONU<input id="ip" value="192.168.13.1"></label>
+<label>Plano de internet (Mbps)<input id="plan"></label>
+<label>Estresse: duração por fase (s)<input id="dur" value="20"></label>
+<label>Estresse: conexões paralelas<input id="thr" value="16"></label></div></div>
+<details class="c"><summary>Potência óptica (digite os valores lidos no ONU ou no power meter)</summary><div class="g">
+<label>Fonte/OLT Tx (dBm)<input id="src"></label><label>Rx no ONU (dBm)<input id="rx"></label><label>Tx do ONU (dBm)<input id="tx"></label>
+<label>Rx máximo do ONU (dBm)<input id="mx" value="-8"></label><label>Rx mínimo do ONU (dBm)<input id="mn" value="-27"></label></div></details>
+<details class="c"><summary>Potência elétrica (medir com multímetro ou medidor USB)</summary><div class="g">
+<label>Tensão nominal (V)<input id="vn" value="12"></label><label>Tolerância (%)<input id="tol" value="5"></label>
+<label>Tensão medida (V)<input id="vm"></label><label>Corrente medida (A)<input id="im"></label><label>Capacidade da fonte (A)<input id="ir"></label></div></details>
+<div class="c"><button id="go">▶ INICIAR TESTE</button> <button id="stp" class="s" disabled>■ Parar</button>
+<p><progress id="pg" value="0" max="1" style="width:100%"></progress><span id="st" class="h">Pronto</span></p><div id="rep"></div></div>
+<div class="c"><table id="res"></table></div>
+<p class="h">Este teste roda dentro do navegador: faz velocidade, estresse de carga com latência em paralelo e avaliação óptica/elétrica. Ping ICMP, tracert, portas, Ethernet, Wi-Fi em dBm e leitura de configuração/log do equipamento exigem a versão em Python.</p>
+</main><script>
+const $=i=>document.getElementById(i),COL={OK:"#1a7f37",ALERTA:"#b7791f",FALHA:"#c53030","N/A":"#718096"};
+const R=[],S={};let stop=false;
+const num=v=>{const x=parseFloat(String(v).replace(",","."));return isNaN(x)?null:x};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const slug=s=>s.trim().replace(/[^A-Za-z0-9._-]/g,"_")||"SEM_SERIAL";
+const rows=()=>R.map(r=>`<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td><span class="b" style="background:${COL[r[2]]}">${r[2]}</span></td><td>${esc(r[3])}</td></tr>`).join("");
+const head="<tr><th>Categoria</th><th>Teste</th><th>Status</th><th>Detalhes</th></tr>";
+function add(c,t,s,d){R.push([c,t,s,d]);$("res").innerHTML=head+rows()}
+const step=(t,d,n)=>{$("st").textContent=" "+t;$("pg").value=d;$("pg").max=n};
+async function rtt(u,to=3000){const c=new AbortController(),t=setTimeout(()=>c.abort(),to),s=performance.now();
+ try{await fetch(u+(u.includes("?")?"&":"?")+"_="+Math.random(),{mode:"no-cors",cache:"no-store",signal:c.signal});return performance.now()-s}catch(e){return null}finally{clearTimeout(t)}}
+function stt(a){const n=a.length||1,o=a.filter(x=>x!==null);if(!o.length)return{avg:null,loss:100,max:null,jit:0};
+ return{avg:o.reduce((x,y)=>x+y,0)/o.length,max:Math.max(...o),loss:(n-o.length)/n*100,jit:o.length>1?o.slice(1).reduce((s,x,i)=>s+Math.abs(x-o[i]),0)/(o.length-1):0}}
+async function probe(u,n){const a=[];for(let i=0;i<n&&!stop;i++){a.push(await rtt(u));await sleep(300)}return stt(a)}
+function bg(u){const a=[];let on=true;const p=(async()=>{while(on&&!stop){a.push(await rtt(u));await sleep(300)}})();return async()=>{on=false;await p;return stt(a)}}
+async function carga(tipo,dur,thr){let tot=0,last=0;const end=performance.now()+dur*1000,serie=[];
+ const w=async()=>{while(performance.now()<end&&!stop){try{
+  if(tipo=="down"){const r=await fetch("https://speed.cloudflare.com/__down?bytes=25000000&_="+Math.random(),{cache:"no-store"}),rd=r.body.getReader();
+   for(;;){const{done,value}=await rd.read();if(done||performance.now()>=end||stop){rd.cancel();break}tot+=value.length}}
+  else{await fetch("https://speed.cloudflare.com/__up",{method:"POST",body:new Blob([new Uint8Array(1e6)])});tot+=1e6}
+ }catch(e){await sleep(500)}}};
+ const ws=[];for(let i=0;i<thr;i++)ws.push(w());
+ while(performance.now()<end&&!stop){await sleep(1000);serie.push((tot-last)*8/1e6);last=tot}
+ await Promise.allSettled(ws);return serie}
+function avalia(v,p){if(!p)return["OK",""];const x=v/p*100;return[x>=90?"OK":x>=70?"ALERTA":"FALHA",` (${x.toFixed(0)}% do plano de ${p} Mbps)`]}
+function rl(cat,nome,rep,car,lim){const f=x=>`média ${x.avg.toFixed(0)} ms (máx ${x.max.toFixed(0)}), perda ${x.loss.toFixed(0)}%`;
+ if(car.avg===null)return add(cat,nome,"FALHA","sem resposta durante a carga (perda de 100%)");
+ const aum=rep.avg===null?null:car.avg-rep.avg;
+ const st=car.loss>=10||(aum!==null&&aum>4*lim)?"FALHA":car.loss>0||(aum!==null&&aum>lim)?"ALERTA":"OK";
+ add(cat,nome,st,f(car)+(aum===null?"":`; em repouso ${rep.avg.toFixed(0)} ms (+${aum.toFixed(0)} ms sob carga)`))}
+function optica(){const rx=num($("rx").value),tx=num($("tx").value),src=num($("src").value),mx=num($("mx").value)??-8,mn=num($("mn").value)??-27;
+ if(rx===null)add("Óptica","Rx (recebida)","N/A","não informada (sem fibra o Rx aparece como LOS)");
+ else{const a=mx-rx,b=rx-mn,l=`máx ${mx} / mín ${mn} dBm; margem ${a.toFixed(1)} dB até o máximo e ${b.toFixed(1)} dB até o mínimo`;
+  add("Óptica","Rx (recebida)",rx<mn?"FALHA":rx>mx?"ALERTA":"OK",`${rx} dBm — ${rx<mn?"abaixo do mínimo":rx>mx?"acima do máximo, risco de saturação":rx>=-22&&rx<=-15?"faixa ideal":"dentro do limite"} (${l})`)}
+ if(tx===null)add("Óptica","Tx (ONU)","N/A","não informada");else add("Óptica","Tx (ONU)",tx>=.5&&tx<=5?"OK":"ALERTA",`${tx} dBm (faixa típica GPON +0,5 a +5; sem registro na OLT o Tx pode não ser válido)`);
+ if(src===null||rx===null)add("Óptica","Atenuação do enlace","N/A","precisa da potência da fonte/OLT e do Rx");
+ else{const p=src-rx,d=`fonte ${src} dBm − Rx ${rx} dBm = ${p.toFixed(1)} dB`;add("Óptica","Atenuação do enlace",p<0?"ALERTA":p<=25?"OK":p<=28?"ALERTA":"FALHA",d+(p<0?" — perda negativa: confira os valores":p>28?" — acima de 28 dB (GPON B+)":p>25?" — perto do limite de 28 dB":""))}}
+function eletrica(){const vn=num($("vn").value),tol=num($("tol").value)||5,vm=num($("vm").value),im=num($("im").value),ir=num($("ir").value);
+ if(vm===null)add("Elétrica","Tensão da fonte","N/A","não informada (meça com multímetro)");
+ else{const d=vn?(vm-vn)/vn*100:0;add("Elétrica","Tensão da fonte",Math.abs(d)<=tol?"OK":Math.abs(d)<=2*tol?"ALERTA":"FALHA",`${vm} V medidos, nominal ${vn} V, desvio ${d>=0?"+":""}${d.toFixed(1)}% (tolerância ±${tol}%)`)}
+ if(im===null)add("Elétrica","Corrente consumida","N/A","não informada");
+ else{const w=vm!==null?` ≈ ${(vm*im).toFixed(2)} W`:"";if(ir){const c=im/ir*100;add("Elétrica","Consumo x capacidade da fonte",c<=80?"OK":c<=100?"ALERTA":"FALHA",`${im} A${w} — ${c.toFixed(0)}% de ${ir} A (ideal ≤ 80%)`)}else add("Elétrica","Corrente consumida","OK",`${im} A${w} (capacidade da fonte não informada)`)}}
+function svg(s,cor,t){if(!s.length)return"";const w=900,h=170,mx=Math.max(...s,1),n=s.length;
+ const p=s.map((v,i)=>`${(44+i*(w-54)/Math.max(n-1,1)).toFixed(1)},${(h-22-v/mx*(h-44)).toFixed(1)}`).join(" ");
+ return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;max-width:900px;background:#f7fafc;border:1px solid #e2e8f0"><text x="6" y="16" font-size="12">${t} — Mbps por segundo (máx ${mx.toFixed(0)})</text><line x1="44" y1="${h-22}" x2="${w-10}" y2="${h-22}" stroke="#a0aec0"/><polyline fill="none" stroke="${cor}" stroke-width="2" points="${p}"/></svg>`}
+function baixar(nome,txt,tipo){const u=URL.createObjectURL(new Blob([txt],{type:tipo}));return{u,nome}}
+function relatorio(serial,t0){const c={OK:0,ALERTA:0,FALHA:0,"N/A":0};R.forEach(r=>c[r[2]]++);
+ const g=!R.length?"SEM TESTES":c.FALHA?"REPROVADO":c.ALERTA?"APROVADO COM RESSALVAS":"APROVADO",cor=g=="APROVADO"?"#1a7f37":g=="REPROVADO"?"#c53030":"#b7791f";
+ const d=new Date(),dur=Math.round((d-t0)/1000);
+ const info=[["Nº DE SÉRIE",serial],["Modelo",$("model").value||"não informado"],["IP do equipamento",$("ip").value],["Data/hora",d.toLocaleString("pt-BR")],["Duração",dur+" s"],["Navegador",navigator.userAgent],["Escopo","Teste via navegador (sem ping ICMP, tracert, portas, Ethernet, Wi-Fi dBm, config/log do equipamento)"]];
+ const html=`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório ${esc(serial)}</title><style>body{font-family:Segoe UI,Arial,sans-serif;max-width:980px;margin:24px auto;padding:0 16px;color:#1a202c}table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #cbd5e0;padding:6px 10px;text-align:left;vertical-align:top;font-size:14px}th{background:#edf2f7;width:200px}.b{color:#fff;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:bold}.g{display:inline-block;color:#fff;background:${cor};padding:10px 18px;border-radius:8px;font-size:20px;font-weight:bold}</style></head><body><h1>Relatório de Teste de Roteador / ONU</h1><p style="font-size:22px;margin:0">Nº de série: <b>${esc(serial)}</b></p><table>${info.map(i=>`<tr><th>${i[0]}</th><td>${esc(i[1])}</td></tr>`).join("")}</table><p><span class="g">${g}</span></p><p>OK: <b>${c.OK}</b> &nbsp; Alerta: <b>${c.ALERTA}</b> &nbsp; Falha: <b>${c.FALHA}</b> &nbsp; N/A: <b>${c["N/A"]}</b></p><h2>Resultados por teste</h2><table>${head.replace("<th>Categoria","<th style='width:auto'>Categoria")}${rows()}</table><h2>Estresse: vazão por segundo</h2>${svg(S.down||[],"#2b6cb0","Download")}${svg(S.up||[],"#c05621","Upload")}<h2>Critérios</h2><ul style="font-size:13px"><li>Velocidade/estresse: ≥ 90% do plano ok; 70–90% alerta; &lt; 70% falha; oscilação &gt; 35% = alerta.</li><li>Latência sob carga: sem perda e aumento ≤ 50 ms (roteador) / 100 ms (internet).</li><li>Óptica GPON: Rx entre mín/máx informados (ideal -15 a -22); atenuação até 25 dB ok, 25–28 alerta, &gt; 28 falha.</li><li>Elétrica: tensão dentro da tolerância; consumo ≤ 80% da capacidade da fonte.</li></ul></body></html>`;
+ return{g,html,json:JSON.stringify({serial,modelo:$("model").value,data:d.toISOString(),resultado_geral:g,contagem:c,testes:R.map(r=>({categoria:r[0],teste:r[1],status:r[2],detalhe:r[3]})),estresse:S},null,2)}}
+async function run(){const serial=$("serial").value.trim();if(!serial){alert("Informe o número de série do equipamento.");$("serial").focus();return}
+ R.length=0;S.down=S.up=null;stop=false;$("go").disabled=true;$("stp").disabled=false;$("rep").innerHTML="";$("res").innerHTML=head;
+ const t0=new Date(),ru="http://"+$("ip").value.trim()+"/",iu="https://speed.cloudflare.com/__down?bytes=0",dur=Math.min(120,Math.max(10,num($("dur").value)||20)),thr=Math.min(64,Math.max(4,num($("thr").value)||16)),plano=num($("plan").value),N=6;
+ try{
+ step("1/"+N+" Latência em repouso",0,N);
+ const rr=await probe(ru,15),ri=await probe(iu,15);
+ add("Rede","Latência do roteador (HTTP)",rr.avg===null?"FALHA":rr.loss>0||rr.jit>30||rr.avg>50?"ALERTA":"OK",rr.avg===null?"sem resposta HTTP — confira o IP, o cabo e se o PC está na mesma faixa de rede":`média ${rr.avg.toFixed(0)} ms (máx ${rr.max.toFixed(0)}), jitter ${rr.jit.toFixed(0)} ms, perda ${rr.loss.toFixed(0)}% (medido por HTTP, não ICMP)`);
+ add("Rede","Latência da internet (Cloudflare)",ri.avg===null?"FALHA":ri.loss>0||ri.avg>150?"ALERTA":"OK",ri.avg===null?"sem acesso à internet":`média ${ri.avg.toFixed(0)} ms (máx ${ri.max.toFixed(0)}), jitter ${ri.jit.toFixed(0)} ms, perda ${ri.loss.toFixed(0)}%`);
+ for(const[k,rot,i]of[["down","download",2],["up","upload",3]]){if(stop)break;
+  step(`${i}/${N} Carga de ${rot}: ${thr} conexões por ${dur} s`,i-1,N);
+  const a=bg(ru),b=bg(iu),s=await carga(k,dur,thr),la=await a(),lb=await b();S[k]=s;
+  const u=s.length>6?s.slice(2):s,avg=u.length?u.reduce((x,y)=>x+y,0)/u.length:0;
+  if(!avg)add("Estresse",`Vazão sob carga (${rot})`,"FALHA","sem acesso à internet para gerar carga");
+  else{const pico=Math.max(...u),mn=Math.min(...u),est=Math.sqrt(u.reduce((x,y)=>x+(y-avg)**2,0)/u.length)/avg*100;let[st,tx]=avalia(avg,plano);if(st=="OK"&&est>35){st="ALERTA";tx+=" — vazão oscilando muito"}
+   add("Estresse",`Vazão sob carga (${rot})`,st,`média ${avg.toFixed(1)} Mbps, pico ${pico.toFixed(1)}, mínimo ${mn.toFixed(1)}, oscilação ${est.toFixed(0)}%${tx}`)}
+  rl("Estresse",`Latência do roteador sob carga de ${rot}`,rr,la,50);rl("Estresse",`Latência da internet sob carga de ${rot}`,ri,lb,100)}
+ if(!stop){step(`4/${N} Recuperação após a carga`,3,N);await sleep(3000);const x=await probe(ru,10);
+  add("Estresse","Recuperação do roteador após a carga",x.avg===null?"FALHA":x.loss>0?"ALERTA":"OK",x.avg===null?"roteador não respondeu após a carga":`média ${x.avg.toFixed(0)} ms, perda ${x.loss.toFixed(0)}%`)}
+ step(`5/${N} Óptica e elétrica`,4,N);optica();eletrica();
+ }catch(e){add("Sistema","Erro durante o teste","FALHA",String(e))}
+ step(`6/${N} Gerando relatório`,5,N);
+ const r=relatorio(serial,t0),stamp=t0.toISOString().replace(/[-:]/g,"").replace("T","_").slice(0,15),base=`relatorio_${slug(serial)}_${stamp}`;
+ const h=baixar(base+".html",r.html,"text/html"),j=baixar(`resultado_${slug(serial)}_${stamp}.json`,r.json,"application/json");
+ $("rep").innerHTML=`<b>Resultado: ${esc(r.g)}</b> — <a href="${h.u}" download="${h.nome}">baixar relatório (${h.nome})</a> · <a href="${h.u}" target="_blank">abrir</a> · <a href="${j.u}" download="${j.nome}">baixar JSON</a>`;
+ const a=document.createElement("a");a.href=h.u;a.download=h.nome;document.body.appendChild(a);a.click();a.remove();
+ step("Concluído",6,6);$("go").disabled=false;$("stp").disabled=true}
+$("go").onclick=run;$("stp").onclick=()=>{stop=true};
+</script></body></html>
